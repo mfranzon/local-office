@@ -1,6 +1,6 @@
 # Local Office
 
-Private AI for the office, as a native Mac app. Drop in paper scans, PDFs, photos and Office files, then ask questions and get answers that cite the exact page. A built-in wiki (your "second brain") compiles what your documents say about companies, people and deadlines, and the Desk lets you write documents, spreadsheets and presentations with the assistant. Everything runs on the Mac, and no file leaves the computer.
+Private AI for the office, as a desktop app for macOS, Windows and Linux. Drop in paper scans, PDFs, photos and Office files, then ask questions and get answers that cite the exact page. A built-in wiki (your "second brain") compiles what your documents say about companies, people and deadlines, and the Desk lets you write documents, spreadsheets and presentations with the assistant. Everything runs on your computer, and no file leaves it.
 
 ![Ask your documents](docs/screenshots/ask.png)
 
@@ -14,7 +14,7 @@ Private AI for the office, as a native Mac app. Drop in paper scans, PDFs, photo
 - **Ask:** answers cite the page they come from; click a citation to open the page. Conversations are saved and can be reopened.
 - **Wiki:** pages for organizations, people and projects, built from the documents. Every fact links to its source page. Conflicting values (e.g. two VAT numbers) and likely duplicates go to a review list. Exports to Obsidian.
 - **Images:** describe photos, read charts, extract tables.
-- **Models for your Mac:** the app picks the best models for the Mac's memory. You can switch any of them in Settings, including any GGUF model from Hugging Face. Each model is tested before it's switched on.
+- **Models for your computer:** the app picks the best models for the computer's memory. You can switch any of them in Settings, including any GGUF model from Hugging Face. Each model is tested before it's switched on.
 - **Your own inference server:** the assistant can use an OpenAI-compatible server already running on the same computer (for example [Lucebox](https://github.com/Luce-Org/lucebox) on AMD or NVIDIA GPUs) instead of the bundled llama-server: in Settings, enter its address, e.g. `http://127.0.0.1:8080`. For a server with several models, such as [LocalAI](https://localai.io), add the one to use: `http://127.0.0.1:8080#qwen3.5-9b`; if it needs an API key, put it before the host: `http://KEY@127.0.0.1:8080`. The model must read images (for LocalAI, set `mmproj` in its YAML). Only local addresses are accepted, so documents still never leave the computer. OCR and the search index keep their bundled models.
 - **Italian and English** interface.
 
@@ -45,24 +45,42 @@ The **supplier-check** skill reads the wiki page, the contract, the invoices and
 - **Issues to check:** VAT GB 284 7391 **56** (contract) vs GB 284 7391 **65** (order), and "Northwind Components Ltd" vs "Northwind Ltd".
 - **Public news:** none for this company. The web hits were about a different "North Wind", so they're left out.
 
-This is what Local Office is for: the facts come from files that never leave the Mac, and the only thing sent outside is one search for a company name. Without a connected service, the skill does the same check on the documents alone.
+This is what Local Office is for: the facts come from files that never leave the computer, and the only thing sent outside is one search for a company name. Without a connected service, the skill does the same check on the documents alone.
 
 ## Install
 
-1. Download **LocalOffice.dmg** from [Releases](https://github.com/mfranzon/local-office/releases), open it and drag **Local Office** into Applications.
-2. Open it. The first time, it downloads the AI models chosen for your Mac (5–8.5 GB, once). After that it works offline.
+[Releases](https://github.com/mfranzon/local-office/releases) has an installer for each platform. The first time the app opens, it downloads the AI models chosen for your computer (5–8.5 GB, once). After that it works offline.
 
-Requirements: Apple Silicon Mac, macOS 14+, 16 GB of memory (24 GB for the best assistant model).
+All platforms need 16 GB of memory (24 GB for the best assistant model).
+
+### macOS
+
+Download **LocalOffice.dmg**, open it and drag **Local Office** into Applications.
+
+Requirements: Apple Silicon Mac, macOS 14+. Models run on the GPU with Metal.
 
 > Builds signed only on the build machine (ad-hoc) show a warning on other Macs: System Settings → Privacy & Security → *Open Anyway*. To distribute without warnings, sign and notarize with an Apple Developer ID (see [Build](#build)).
+
+### Windows (10/11, x64)
+
+**LocalOffice-Setup.exe** installs the app for the current user (no administrator rights needed). It isn't code-signed yet, so SmartScreen shows *Windows protected your PC*: *More info* → *Run anyway*.
+
+llama-server is llama.cpp's official Windows build with CUDA 12.4: it uses an NVIDIA GPU (driver only, no CUDA toolkit needed) and falls back to the CPU without one. The window uses WebView2, which ships with Windows 11 and current Windows 10.
+
+For Snapdragon X Elite (Windows ARM64), an optional NPU backend is described in [Snapdragon setup and architecture](docs/snapdragon.md).
+
+### Linux (Ubuntu 24.04)
+
+**local-office_&lt;version&gt;_amd64.deb** installs with `sudo apt install ./local-office_*_amd64.deb`. **It runs on the CPU only:** it does not use the GPU, even when an NVIDIA card is present, so answers are noticeably slower. For GPU acceleration (CUDA), [build from source](#linux).
 
 ## How it works
 
 ```
-Local Office.app
-├─ native window (WebKit) ── UI (React)
+Local Office
+├─ native window (WebKit on macOS and Linux, WebView2 on Windows) ── UI (React)
 ├─ Python backend (FastAPI, SQLite + sqlite-vec + FTS5) on a private localhost port
-└─ llama-server (bundled, Metal) ── one process per role, started on first use, stopped when idle
+└─ llama-server (bundled: Metal on macOS, CUDA or CPU on Windows and Linux)
+     └─ one process per role, started on first use, stopped when idle
 ```
 
 | Role | 24 GB+ | 16 GB | Memory in use (measured on an M5) |
@@ -71,7 +89,8 @@ Local Office.app
 | OCR of scanned pages | LightOnOCR-2 1B | LightOnOCR-2 1B | ~2.5 GB |
 | Search index | Qwen3-Embedding 0.6B | Qwen3-Embedding 0.6B | ~1.2 GB |
 
-- **Data:** the database, files, models and logs live in `~/Library/Application Support/Local Office/`.
+- **Data:** the database, files, models and logs live in `~/Library/Application Support/Local Office/` (macOS), `%LOCALAPPDATA%\Local Office\` (Windows) or `~/.local/share/local-office/` (Linux).
+- **GPU memory:** on an NVIDIA GPU that can't hold all three models, OCR and the search index run on the CPU so the assistant keeps the GPU (about 80 tokens/s for the 4B model on an RTX 3060 with 6 GB).
 - **OCR:** scanned pages and photos are read one whole page at a time into Markdown. LightOnOCR-2 is the default: it is the most exact, and keeps tables as tables. [MiniCPM-OCR 1.0](https://huggingface.co/openbmb/MiniCPM-OCR-1.0) (OpenBMB) is the fast option in Settings: about 1.6× faster and good on clean pages and scans, but less exact on phone photos and long codes such as IBANs, and it writes tables as plain lines. See the [OCR benchmark](docs/benchmarks/ocr.md), which `scripts/bench_ocr.py` reproduces.
 - **Search:** pages are split into chunks and embedded. Vector search (sqlite-vec) and keyword search (FTS5) are combined.
 - **Wiki:** the assistant extracts facts into a fixed JSON schema. Code then checks every fact against the source text (names, identifiers and dates must appear in it), resolves entities by name and VAT/tax code, and merges them.
@@ -81,13 +100,50 @@ Local Office.app
 
 ## Build
 
+llama.cpp is pinned in `packaging/build_llama.sh` to the version the models were tested with.
+
+### macOS
+
 ```bash
 packaging/build_app.sh          # -> dist/LocalOffice.dmg (llama.cpp is built from source on the first run)
 # Signed and notarized:
 SIGN_IDENTITY="Developer ID Application: …" NOTARY_PROFILE=<notarytool profile> packaging/build_app.sh
 ```
 
-Needs Xcode command line tools, cmake, ninja, Node 22 and [uv](https://docs.astral.sh/uv/). llama.cpp is pinned in `packaging/build_llama.sh` to the version the models were tested with.
+Needs Xcode command line tools, cmake, ninja, Node 22 and [uv](https://docs.astral.sh/uv/).
+
+### Windows
+
+Needs uv, Node 22 and [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+
+```powershell
+packaging\build_windows.ps1    # -> dist\LocalOffice-Setup.exe; LLAMA_WIN_BACKEND=vulkan or cpu for a smaller build
+```
+
+### Linux
+
+Tested on Ubuntu 24.04 with an NVIDIA RTX 3060 (6 GB).
+
+```bash
+# 1. Build tools, the window's GTK/WebKit, and CUDA (skip nvidia-cuda-toolkit and g++-12 without an NVIDIA GPU)
+sudo apt install git cmake ninja-build build-essential python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
+  nvidia-cuda-toolkit g++-12
+curl -LsSf https://astral.sh/uv/install.sh | sh        # uv; Node 22 with npm from https://nodejs.org or nvm
+
+# 2. Build
+git clone https://github.com/mfranzon/local-office.git && cd local-office
+packaging/build_llama.sh                               # llama-server with CUDA if nvcc is found, CPU otherwise
+(cd frontend && npm ci && npm run build)
+cd backend
+uv venv --python /usr/bin/python3.12 --system-site-packages   # sees the system's GTK bindings (python3-gi)
+uv sync
+
+# 3. Run
+uv run python -m app.desktop                           # the app window
+uv run uvicorn app.main:app --port 8000                # or: no window, open http://localhost:8000
+```
+
+`packaging/build_deb.sh` packs the build into a `.deb` for your own machines.
 
 ## Development
 
@@ -112,63 +168,9 @@ packaging/       llama.cpp build, PyInstaller spec, app signing and DMG, Linux .
 scripts/         sample and demo document generators
 ```
 
-## Linux (Ubuntu 24.04)
-
-**local-office_&lt;version&gt;_amd64.deb** on [Releases](https://github.com/mfranzon/local-office/releases) installs the app
-with `sudo apt install ./local-office_*_amd64.deb`. **It runs on the CPU only:** it does not use the GPU, even when an
-NVIDIA card is present, so answers are noticeably slower. For GPU acceleration (CUDA), build from source as below.
-
-Build from source: tested on Ubuntu 24.04 with an NVIDIA RTX 3060 (6 GB).
-
-```bash
-# 1. Build tools, the window's GTK/WebKit, and CUDA (skip nvidia-cuda-toolkit and g++-12 without an NVIDIA GPU)
-sudo apt install git cmake ninja-build build-essential python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 \
-  nvidia-cuda-toolkit g++-12
-curl -LsSf https://astral.sh/uv/install.sh | sh        # uv; Node 22 with npm from https://nodejs.org or nvm
-
-# 2. Build
-git clone https://github.com/mfranzon/local-office.git && cd local-office
-packaging/build_llama.sh                               # llama-server with CUDA if nvcc is found, CPU otherwise
-(cd frontend && npm ci && npm run build)
-cd backend
-uv venv --python /usr/bin/python3.12 --system-site-packages   # sees the system's GTK bindings (python3-gi)
-uv sync
-
-# 3. Run
-uv run python -m app.desktop                           # the app window
-uv run uvicorn app.main:app --port 8000                # or: no window, open http://localhost:8000
-```
-
-The first start downloads the models (about 5 GB). Data and models live in `~/.local/share/local-office/`. When the GPU
-can't hold all three models, OCR and the search index run on the CPU so the assistant keeps the GPU (about 80 tokens/s
-for the 4B model on the RTX 3060). `packaging/build_deb.sh` packs the build into a `.deb` for your own machines.
-
-## Windows (10/11, x64)
-
-**LocalOffice-Setup.exe** on [Releases](https://github.com/mfranzon/local-office/releases) installs the app for the
-current user (no administrator rights needed). It isn't code-signed yet, so SmartScreen shows *Windows protected your
-PC*: *More info* → *Run anyway*. Data and models live in `%LOCALAPPDATA%\Local Office\`.
-
-llama-server is llama.cpp's official Windows build with CUDA 12.4: it uses an NVIDIA GPU (driver only, no CUDA toolkit
-needed) and falls back to the CPU without one. The window uses WebView2, which ships with Windows 11 and current
-Windows 10.
-
-Build the installer on Windows with uv, Node 22 and [Inno Setup 6](https://jrsoftware.org/isinfo.php):
-
-```powershell
-packaging\build_windows.ps1    # -> dist\LocalOffice-Setup.exe; LLAMA_WIN_BACKEND=vulkan or cpu for a smaller build
-```
-
-## Optional Windows ARM64 (Snapdragon)
-
-An additional NPU backend and source-checkout launcher are available for Snapdragon X Elite.
-See [Snapdragon setup and architecture](docs/snapdragon.md) for installation, model choices,
-backend differences and validation limits. The Mac app and existing Windows x64 installer
-keep their current entry points and build workflows.
-
 ## Status
 
-Early stage, tested on Apple M5 with 24 GB. Small local models make mistakes: answers cite their sources so they can be checked, and wiki facts can be rejected or edited.
+Early stage, tested on an Apple M5 with 24 GB and on Ubuntu 24.04 with an NVIDIA RTX 3060. Small local models make mistakes: answers cite their sources so they can be checked, and wiki facts can be rejected or edited.
 
 ## License
 
