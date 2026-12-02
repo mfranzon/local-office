@@ -104,6 +104,12 @@ CATALOG = [
     Spec("assistant", "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", "mmproj-F16.gguf", "Qwen3.5 4B", 3400, ("balanced",), min_ram_gb=16, **ROLE_DEFAULTS["assistant"]),
     Spec("assistant", "unsloth/Qwen3.5-2B-GGUF", "Qwen3.5-2B-Q4_K_M.gguf", "mmproj-F16.gguf", "Qwen3.5 2B", 1950, ("light",), **ROLE_DEFAULTS["assistant"]),
     Spec("ocr", "ggml-org/LightOnOCR-2-1B-GGUF", "LightOnOCR-2-1B-Q8_0.gguf", "mmproj-LightOnOCR-2-1B-Q8_0.gguf", "LightOnOCR 2 (1B)", 1100, ("quality",), **ROLE_DEFAULTS["ocr"]),
+    # MiniCPM-OCR is trained on regions cropped by a layout model; on whole pages it is ~35% faster than LightOnOCR
+    # but less exact on long codes and tables (docs/benchmarks/ocr.md). Asked for markdown tables it invents tables
+    # in plain letters, so it gets a plain transcription prompt. Its chat template thinks unless told not to.
+    Spec("ocr", "openbmb/MiniCPM-OCR-1.0-gguf", "MiniCPM-OCR-1_0-Q8_0.gguf", "mmproj-model-f16-4x.gguf", "MiniCPM-OCR 1.0 (1.3B)", 1630, ("fast",),
+         context=8192, flags=("--jinja", "--reasoning", "off"),
+         prompt="Transcribe all the text on this page exactly as written, in reading order. Do not translate, summarize or reformat."),
     Spec("embed", "Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", "", "Qwen3 Embedding 0.6B", 640, ("multilingual", "quality"),
          min_ram_gb=16, context=4096, flags=(*_EMBED_FLAGS, "--pooling", "last"),
          query_prefix="Instruct: Given a question, retrieve relevant passages that answer it\nQuery: "),

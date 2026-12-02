@@ -72,6 +72,7 @@ Local Office.app
 | Search index | Qwen3-Embedding 0.6B | Qwen3-Embedding 0.6B | ~1.2 GB |
 
 - **Data:** the database, files, models and logs live in `~/Library/Application Support/Local Office/`.
+- **OCR:** scanned pages and photos are read one whole page at a time into Markdown. LightOnOCR-2 is the default: it is the most exact, and keeps tables as tables. [MiniCPM-OCR 1.0](https://huggingface.co/openbmb/MiniCPM-OCR-1.0) (OpenBMB) is the fast option in Settings: about 1.6× faster and good on clean pages and scans, but less exact on phone photos and long codes such as IBANs, and it writes tables as plain lines. See the [OCR benchmark](docs/benchmarks/ocr.md), which `scripts/bench_ocr.py` reproduces.
 - **Search:** pages are split into chunks and embedded. Vector search (sqlite-vec) and keyword search (FTS5) are combined.
 - **Wiki:** the assistant extracts facts into a fixed JSON schema. Code then checks every fact against the source text (names, identifiers and dates must appear in it), resolves entities by name and VAT/tax code, and merges them.
 - **Skills:** the assistant first picks a skill from names and descriptions only (18/18 correct on an English and Italian test set, 0.5–0.8 s), then follows the skill's instructions with tool calls (search, list and read documents, wiki pages, deadlines, create file). Answers cite their sources.
@@ -171,4 +172,4 @@ Early stage, tested on Apple M5 with 24 GB. Small local models make mistakes: an
 
 ## License
 
-[MIT](LICENSE). The AI models are downloaded from Hugging Face at first run and keep their own licenses (Qwen3.5, Qwen3-Embedding and LightOnOCR-2: Apache 2.0; EmbeddingGemma: Gemma Terms of Use).
+[MIT](LICENSE). The AI models are downloaded from Hugging Face at first run and keep their own licenses (Qwen3.5, Qwen3-Embedding, MiniCPM-OCR and LightOnOCR-2: Apache 2.0; EmbeddingGemma: Gemma Terms of Use).
