@@ -87,6 +87,7 @@ Local Office
 |---|---|---|---|
 | Answers, chat, images, skills | Qwen3.5 9B | Qwen3.5 4B | 7.5 GB / 4.9 GB |
 | OCR of scanned pages | LightOnOCR-2 1B | LightOnOCR-2 1B | ~2.5 GB |
+| OCR, fast option in Settings | [MiniCPM-OCR 1.0](https://huggingface.co/openbmb/MiniCPM-OCR-1.0) 1.3B (OpenBMB) | MiniCPM-OCR 1.0 1.3B | ~0.2 GB less than LightOnOCR-2 ([benchmark](docs/benchmarks/ocr.md)) |
 | Search index | Qwen3-Embedding 0.6B | Qwen3-Embedding 0.6B | ~1.2 GB |
 
 - **Data:** the database, files, models and logs live in `~/Library/Application Support/Local Office/` (macOS), `%LOCALAPPDATA%\Local Office\` (Windows) or `~/.local/share/local-office/` (Linux).
