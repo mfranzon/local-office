@@ -240,7 +240,7 @@ async def _pick_skill(req: ChatRequest) -> skills.Skill | str | None:
     last = req.messages[-1]
     if last["role"] == "user" and (m := re.match(r"/([a-z0-9-]+)\s*(.*)", last["content"], re.S)):
         skill = skills.get(m[1])
-        if skill and skill.enabled:
+        if skill and skill.enabled and llm.supports("assistant", "tools"):
             last["content"] = m[2].strip() or skill.description
             return skill
     if not req.doc_ids:
@@ -282,7 +282,8 @@ class SkillToggle(BaseModel):
 
 @app.get("/api/skills")
 def list_skills():
-    return [s.view() for s in skills.all_skills()]
+    usable = llm.supports("assistant", "tools")   # a server without tool calls can't run skills (#18)
+    return [{**s.view(), "usable": usable} for s in skills.all_skills()]
 
 
 @app.put("/api/skills/{name}")

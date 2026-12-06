@@ -5,7 +5,6 @@ resolves entities, and merges them. Prose is limited to short summaries regenera
 Pages are read and exported by wiki_views.py.
 """
 import asyncio
-import json
 import logging
 import re
 import unicodedata
@@ -156,12 +155,9 @@ def _windows(pages: list[dict]) -> list[str]:
 
 
 async def _extract(doc_name: str, window: str) -> dict:
-    content = await llm.chat("assistant", [
+    return await llm.structured("assistant", [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": f"Document: {doc_name}\n\n{window}"}],
-        max_tokens=3000, response_format={"type": "json_schema", "json_schema": {"name": "extraction", "schema": SCHEMA}},
-        **llm.NO_THINK)
-    return json.loads(content)
+        {"role": "user", "content": f"Document: {doc_name}\n\n{window}"}], "extraction", SCHEMA, max_tokens=3000)
 
 
 async def _combine_summaries(parts: list[str]) -> str:
