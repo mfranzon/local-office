@@ -23,7 +23,7 @@ export default function Composer({ placeholder, busy, onSend, onStop, seed, skil
 
   const typing = skills ? /^\/([a-z0-9-]*)$/.exec(text) : null;   // still writing the skill name
   useEffect(() => {
-    if (typing && text === "/") api.skills().then((all) => setAvailable(all.filter((s) => s.enabled))).catch(() => {});
+    if (typing && text === "/") api.skills().then((all) => setAvailable(all.filter((s) => s.enabled && s.usable))).catch(() => {});
   }, [typing, text]);
   const matches = typing ? available.filter((s) => s.name.includes(typing[1])) : [];
   useEffect(() => setActive(0), [matches.length]);

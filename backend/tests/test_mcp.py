@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from app import agent, mcp, tools
+from app import agent, llm, mcp, tools
 from app import db as dbmod
 
 TOOLS = [
@@ -96,6 +96,7 @@ def test_urls_must_be_https(url):
 
 def test_router_offers_connected_services(server, monkeypatch):
     add()
+    monkeypatch.setattr(llm, "supports", lambda role, cap: True)   # a bundled model: every capability
     seen = {}
 
     async def fake_chat(role, messages, **params):
