@@ -24,6 +24,7 @@ cmake -S "$SRC" -B "$SRC/build" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release "${PLATFORM[@]}" \
   -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF \
   -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
+  -DLLAMA_BUILD_NUMBER="${TAG#b}" `# the shallow clone counts 1 commit: the web UI download needs the real build` \
   -DCMAKE_C_FLAGS="-ffile-prefix-map=$SRC=llama.cpp" -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$SRC=llama.cpp"  # no local paths in the binary
 cmake --build "$SRC/build" --target llama-server -j
 mkdir -p "$OUT"
