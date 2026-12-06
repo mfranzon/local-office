@@ -6,7 +6,7 @@ import json
 import httpx
 import pytest
 
-from app import agent, llm, skills
+from app import agent, llm, mcp, skills
 from app.models import Spec
 
 
@@ -104,6 +104,7 @@ def test_without_tools_nothing_is_routed_to_a_skill(on, monkeypatch, tmp_path):
 
 def test_the_router_works_without_json_schema(on, monkeypatch, tmp_path):
     on("think_off", "tools")
+    monkeypatch.setattr(mcp, "summary", lambda: "")   # no connected services
     replies(monkeypatch, 'I would pick {"skill": "weekly-brief"}.')
     skill = skills.Skill("weekly-brief", "Summarize the week.", "...", tmp_path, builtin=True)
     assert asyncio.run(agent.route("brief me on this week", [skill])) is skill
