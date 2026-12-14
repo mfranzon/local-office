@@ -28,6 +28,7 @@ export interface SourceInfo {
 export interface SkillInfo {
   name: string; description: string; instructions: string; builtin: boolean; enabled: boolean;
   references: string[]; ignored: string[];
+  usable: boolean;   // false when the assistant's server can't call tools: no skill can run
 }
 
 export interface Step { tool: string; detail: string }

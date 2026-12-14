@@ -136,6 +136,7 @@ def test_agent_runs_tools_then_answers(env, monkeypatch):
 
 def test_router_picks_a_skill_or_none(env, monkeypatch):
     skills.save("weekly-brief", "Summarize the week's documents.", "...")
+    monkeypatch.setattr(llm, "supports", lambda role, cap: True)   # a bundled model: every capability
 
     async def fake_chat(role, messages, **params):
         assert role == "assistant" and "weekly-brief" in messages[0]["content"]

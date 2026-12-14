@@ -70,7 +70,7 @@ function SkillCard({ skill, onTry, onEdit, onChanged }: {
             {!skill.builtin && <button onClick={remove} className="flex items-center gap-1 px-2 py-1 rounded-md text-slate-500 hover:bg-red-50 hover:text-red-600"><Trash2 size={13} /> {t("skill_delete")}</button>}
           </div>
         </div>
-        <button onClick={onTry} disabled={!skill.enabled}
+        <button onClick={onTry} disabled={!skill.enabled || !skill.usable}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-sm hover:bg-accent-soft hover:text-accent disabled:opacity-40">
           <Play size={14} /> {t("skill_try")}
         </button>
@@ -116,6 +116,7 @@ export default function Skills({ onTry }: { onTry: (name: string) => void }) {
         </div>
         <p className="text-slate-500 mt-1">{t("skills_subtitle")}</p>
         <p className="mt-3 flex gap-2 text-sm text-slate-600"><Lock size={15} className="shrink-0 mt-0.5 text-emerald-600" /> {t("skills_safety")}</p>
+        {list?.some((s) => !s.usable) && <p className="mt-3 flex gap-2 text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2"><AlertCircle size={16} className="shrink-0 mt-0.5" /> {t("skills_no_tools")}</p>}
         {error && <p className="mt-3 flex gap-2 text-sm text-red-700"><AlertCircle size={16} className="shrink-0 mt-0.5" /> {error}</p>}
 
         <div className="mt-6 space-y-3">

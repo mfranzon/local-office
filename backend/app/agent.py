@@ -66,6 +66,8 @@ clearly asks for that action."""
 
 async def route(message: str, skills: list[Skill]) -> Skill | str | None:
     """A skill, SERVICES (a general run with the connected services' tools) or None (answer from the documents)."""
+    if not llm.supports("assistant", "tools"):   # skills and services need tool calls (#18)
+        return None
     servers = mcp.summary()
     if not skills and not servers:
         return None
@@ -74,11 +76,9 @@ async def route(message: str, skills: list[Skill]) -> Skill | str | None:
     names = [s.name for s in skills] + ([SERVICES] if servers else []) + ["none"]
     schema = {"type": "object", "required": ["skill"], "properties": {"skill": {"enum": names}}}
     try:
-        out = await llm.chat("assistant", [{"role": "system", "content": ROUTER.format(skills=listing, services=extra)},
-                                       {"role": "user", "content": message}],
-                             max_tokens=40, response_format={"type": "json_schema", "json_schema": {"name": "route", "schema": schema}},
-                             **llm.NO_THINK)
-        name = json.loads(out)["skill"]
+        out = await llm.structured("assistant", [{"role": "system", "content": ROUTER.format(skills=listing, services=extra)},
+                                                 {"role": "user", "content": message}], "route", schema, max_tokens=40)
+        name = out["skill"]
     except Exception:
         log.exception("routing failed")
         return None
