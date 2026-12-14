@@ -129,7 +129,7 @@ async def chat_stream(messages: list[dict], **params) -> AsyncIterator[str]:
                 continue
             raw += ((json.loads(line[6:]).get("choices") or [{}])[0].get("delta") or {}).get("content") or ""
             start = raw.lstrip()
-            if start and len(start) < len("<think>") and "<think>".startswith(start):
+            if not start or (len(start) < len("<think>") and "<think>".startswith(start)):
                 continue   # might still become a <think> block: wait for more
             answer = strip_thinking(raw)
             if len(answer) > sent:

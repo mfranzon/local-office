@@ -134,6 +134,7 @@ async def collect(gen):
     (["<th", "ink>plan", " the answer</th", "ink>\n", "Due ", "on Friday."], "Due on Friday."),
     (["Due ", "on Friday."], "Due on Friday."),
     (["<"], "<"),                                  # a reply that only looked like the start of <think>
+    (["\n", "<think>plan</think>", "Hello"], "Hello"),   # whitespace before <think> is held back too
 ])
 def test_streamed_answers_leave_the_thinking_out(on, monkeypatch, chunks, answer):
     on("json_schema", "tools")
