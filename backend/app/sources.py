@@ -136,7 +136,7 @@ async def sync(source_id: int):
                              (str(e)[:300], source_id))
             return
         skipped = result["skipped"]
-        details = "\n".join(f"{rel}: {reason}" for rel, reason in list(skipped.items())[:10]) or None
+        details = "\n".join(f"{rel}: {reason}" for rel, reason in sorted(skipped.items())[:10]) or None
         with db() as conn:
             conn.execute("UPDATE sources SET status='idle', error=?, skipped=?, last_sync=datetime('now') WHERE id=?",
                          (details, len(skipped), source_id))
