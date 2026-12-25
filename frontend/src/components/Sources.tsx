@@ -60,6 +60,9 @@ export default function Sources({ onChange }: { onChange: () => void }) {
                     {s.config.path} · {t("src_docs", { n: s.doc_count })}
                   </div>
                   {s.status === "error" && <div className="text-xs text-red-600 mt-0.5">{s.error}</div>}
+                  {s.status === "idle" && s.skipped > 0 && (
+                    <div className="text-xs text-amber-700 mt-0.5" title={s.error ?? ""}>{t("src_skipped", { n: s.skipped })}</div>
+                  )}
                 </div>
                 <span className="text-xs text-slate-500 shrink-0">
                   {s.status === "syncing"

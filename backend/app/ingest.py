@@ -6,10 +6,12 @@ finished page is searchable immediately.
 import asyncio
 import io
 import logging
+import os
 import re
 import shutil
 import uuid
 from collections.abc import Iterator
+from contextlib import suppress
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import BinaryIO
@@ -43,6 +45,11 @@ _queue: asyncio.Queue[str] = asyncio.Queue()
 
 def file_path(doc_id: str, ext: str) -> Path:
     return FILES / f"{doc_id}{ext}"
+
+
+def _new_version(path: Path) -> Path:
+    """Where a changed file waits until the worker is ready to read it."""
+    return path.with_name(path.name + ".new")
 
 
 def page_image_path(doc_id: str, n: int) -> Path:
@@ -178,9 +185,12 @@ def _pptx_pages(path: Path) -> Iterator[tuple[Image.Image | None, str | None]]:
 
 def _xlsx_pages(path: Path) -> Iterator[tuple[None, str]]:
     wb = load_workbook(path, read_only=True, data_only=True)
-    for ws in wb.worksheets:
-        rows = ("\t".join("" if v is None else str(v) for v in row) for row in ws.iter_rows(values_only=True))
-        yield None, f"# {ws.title}\n" + "\n".join(r for r in rows if r.strip())
+    try:
+        for ws in wb.worksheets:
+            rows = ("\t".join("" if v is None else str(v) for v in row) for row in ws.iter_rows(values_only=True))
+            yield None, f"# {ws.title}\n" + "\n".join(r for r in rows if r.strip())
+    finally:
+        wb.close()
 
 
 def _text_pages(path: Path) -> Iterator[tuple[None, str]]:
@@ -292,27 +302,52 @@ def add(name: str, ext: str, *, data: bytes | None = None, src: Path | BinaryIO 
     """Stores a copy of the file and queues it for reading. Returns the new document id."""
     doc_id = uuid.uuid4().hex[:12]
     dest = file_path(doc_id, ext)
-    if isinstance(src, Path):
-        shutil.copyfile(src, dest)
-    elif src is not None:
-        with dest.open("wb") as out:
-            shutil.copyfileobj(src, out)
-    else:
-        dest.write_bytes(data or b"")
-    with db() as conn:
-        conn.execute("""INSERT INTO documents(id, name, ext, size, source_id, source_key, source_mtime)
-                        VALUES (?,?,?,?,?,?,?)""", (doc_id, name, ext, dest.stat().st_size, source_id, source_key, mtime))
+    try:
+        if isinstance(src, Path):
+            shutil.copyfile(src, dest)
+        elif src is not None:
+            with dest.open("wb") as out:
+                shutil.copyfileobj(src, out)
+        else:
+            dest.write_bytes(data or b"")
+        with db() as conn:
+            conn.execute("""INSERT INTO documents(id, name, ext, size, source_id, source_key, source_mtime)
+                            VALUES (?,?,?,?,?,?,?)""", (doc_id, name, ext, dest.stat().st_size, source_id, source_key, mtime))
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
     enqueue(doc_id)
     return doc_id
 
 
 def replace(doc_id: str, ext: str, src: Path, mtime: float):
-    """A synced file changed: read it again."""
-    shutil.copyfile(src, file_path(doc_id, ext))
+    """A synced file changed: read it again. The current copy may be open in the worker, which swaps in the new one."""
+    new = _new_version(file_path(doc_id, ext))
+    part = new.with_name(new.name + ".part")
+    try:
+        shutil.copyfile(src, part)
+        size = part.stat().st_size
+        os.replace(part, new)
+    except OSError:
+        part.unlink(missing_ok=True)
+        raise
     with db() as conn:
-        conn.execute("UPDATE documents SET size=?, source_mtime=?, status='queued' WHERE id=?",
-                     (file_path(doc_id, ext).stat().st_size, mtime, doc_id))
-    enqueue(doc_id)
+        found = conn.execute("UPDATE documents SET size=?, source_mtime=?, status='queued' WHERE id=?",
+                             (size, mtime, doc_id)).rowcount
+    if found:
+        enqueue(doc_id)
+    else:
+        new.unlink(missing_ok=True)   # deleted in the meantime
+
+
+def _delete_files(doc_id: str, ext: str):
+    path = file_path(doc_id, ext)
+    for p in (path, _new_version(path)):
+        try:
+            p.unlink(missing_ok=True)
+        except OSError as e:   # Windows: open in the worker, which deletes it when it stops
+            log.info("can't delete %s yet: %s", p.name, e)
+    shutil.rmtree(PAGES / doc_id, ignore_errors=True)
 
 
 def remove(conn, doc_ids: list[str]) -> list[int]:
@@ -325,47 +360,77 @@ def remove(conn, doc_ids: list[str]) -> list[int]:
         cited |= {r[0] for r in conn.execute("SELECT DISTINCT entity_id FROM facts WHERE doc_id=? AND entity_id IS NOT NULL", (doc_id,))}
         conn.execute("DELETE FROM documents WHERE id=?", (doc_id,))   # its facts go with it (ON DELETE CASCADE)
         conn.execute("INSERT INTO wiki_log(action, detail) VALUES ('delete', ?)", (doc["name"],))
-        file_path(doc_id, doc["ext"]).unlink(missing_ok=True)
-        shutil.rmtree(PAGES / doc_id, ignore_errors=True)
+        _delete_files(doc_id, doc["ext"])
     conn.executemany("UPDATE entities SET summary_stale=1 WHERE id=?", [(e,) for e in cited])
     wiki.cleanup(conn)
     return sorted(cited)
 
 
 async def process(doc_id: str):
+    """Reads one queued document. The status in the database is what coordinates with sync, retry and delete:
+    only a 'queued' document is taken, and it's finished only if it's still 'processing' (not changed or deleted)."""
     with db() as conn:
+        if not conn.execute("""UPDATE documents SET status='processing', pages_done=0, error=NULL
+                               WHERE id=? AND status='queued'""", (doc_id,)).rowcount:
+            return   # deleted, or queued twice and already read
         doc = conn.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
-        if doc is None:
-            return
         conn.execute("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
         conn.execute("DELETE FROM pages WHERE doc_id=?", (doc_id,))
-        conn.execute("UPDATE documents SET status='processing', pages_done=0, error=NULL WHERE id=?", (doc_id,))
+    try:
+        await _read(doc)
+    except Exception as e:
+        with db() as conn:
+            failed = conn.execute("UPDATE documents SET status='error', error=? WHERE id=? AND status='processing'",
+                                  (str(e)[:500], doc_id)).rowcount
+        if failed:
+            log.exception("ingest failed for %s", doc_id)
+    if _status(doc_id) is None:   # deleted while it was being read: remove what was written since
+        _delete_files(doc_id, doc["ext"])
+
+
+def _status(doc_id: str) -> str | None:
+    with db() as conn:
+        row = conn.execute("SELECT status FROM documents WHERE id=?", (doc_id,)).fetchone()
+    return row["status"] if row else None
+
+
+async def _read(doc):
+    doc_id = doc["id"]
     path = file_path(doc_id, doc["ext"])
+    if (new := _new_version(path)).exists():
+        os.replace(new, path)
     total = await asyncio.to_thread(_count, path)
     with db() as conn:
         conn.execute("UPDATE documents SET pages_total=? WHERE id=?", (total, doc_id))
 
     pages = _pages(path)
-    (PAGES / doc_id).mkdir(parents=True, exist_ok=True)
-    for n in range(1, total + 1):
-        item = await asyncio.to_thread(next, pages, None)
-        if item is None:
-            break
-        img, text = item
-        if img is not None:
-            await asyncio.to_thread(img.save, page_image_path(doc_id, n), "JPEG", quality=82)
-        method = "text" if text is not None else "ocr"
-        if text is None:
-            text = await _ocr(img)
-        with db() as conn:
-            conn.execute("INSERT INTO pages(doc_id, n, text, method, has_image) VALUES (?,?,?,?,?)",
-                         (doc_id, n, text, method, img is not None))
-        await _index_page(doc_id, doc["name"], n, text)
-        with db() as conn:
-            conn.execute("UPDATE documents SET pages_done=? WHERE id=?", (n, doc_id))
+    try:
+        (PAGES / doc_id).mkdir(parents=True, exist_ok=True)
+        for n in range(1, total + 1):
+            if _status(doc_id) != "processing":
+                return   # deleted, or changed and queued again
+            item = await asyncio.to_thread(next, pages, None)
+            if item is None:
+                break
+            img, text = item
+            if img is not None:
+                await asyncio.to_thread(img.save, page_image_path(doc_id, n), "JPEG", quality=82)
+            method = "text" if text is not None else "ocr"
+            if text is None:
+                text = await _ocr(img)
+            with db() as conn:
+                conn.execute("INSERT INTO pages(doc_id, n, text, method, has_image) VALUES (?,?,?,?,?)",
+                             (doc_id, n, text, method, img is not None))
+            await _index_page(doc_id, doc["name"], n, text)
+            with db() as conn:
+                conn.execute("UPDATE documents SET pages_done=? WHERE id=?", (n, doc_id))
+    finally:
+        with suppress(ValueError):   # still running in its thread when the app quits
+            pages.close()            # Windows can't replace or delete an open file
     with db() as conn:
-        conn.execute("UPDATE documents SET status='ready' WHERE id=?", (doc_id,))
-    wiki.enqueue(doc_id)
+        done = conn.execute("UPDATE documents SET status='ready' WHERE id=? AND status='processing'", (doc_id,)).rowcount
+    if done:
+        wiki.enqueue(doc_id)
 
 
 async def worker():
@@ -373,10 +438,8 @@ async def worker():
         doc_id = await _queue.get()
         try:
             await process(doc_id)
-        except Exception as e:
+        except Exception:
             log.exception("ingest failed for %s", doc_id)
-            with db() as conn:
-                conn.execute("UPDATE documents SET status='error', error=? WHERE id=?", (str(e)[:500], doc_id))
 
 
 def enqueue(doc_id: str):
@@ -385,6 +448,7 @@ def enqueue(doc_id: str):
 
 def resume_pending():
     with db() as conn:
-        rows = conn.execute("SELECT id FROM documents WHERE status IN ('queued','processing') ORDER BY created_at")
+        conn.execute("UPDATE documents SET status='queued' WHERE status='processing'")   # interrupted by a quit
+        rows = conn.execute("SELECT id FROM documents WHERE status='queued' ORDER BY created_at")
         for r in rows:
             enqueue(r["id"])

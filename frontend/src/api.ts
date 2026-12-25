@@ -21,7 +21,7 @@ export interface Doc {
 
 export interface SourceInfo {
   id: number; name: string; status: "idle" | "syncing" | "error"; error: string | null;
-  last_sync: string | null; doc_count: number;
+  last_sync: string | null; doc_count: number; skipped: number;
   config: { path: string };
 }
 
