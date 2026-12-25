@@ -133,6 +133,7 @@ MIGRATIONS = [  # columns added after the first release; ALTER fails harmlessly 
     "ALTER TABLE documents ADD COLUMN source_id INTEGER REFERENCES sources(id) ON DELETE SET NULL",
     "ALTER TABLE documents ADD COLUMN source_key TEXT",     # folder: relative path
     "ALTER TABLE documents ADD COLUMN source_mtime REAL",
+    "ALTER TABLE sources ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0",   # files the last sync couldn't read (listed in error)
 ]
 VEC_TABLE = "CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks USING vec0(embedding float[{dim}] distance_metric=cosine)"
 if sqlite_vec is None:

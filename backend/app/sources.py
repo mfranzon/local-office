@@ -6,8 +6,10 @@ Each folder syncs every few minutes and on demand.
 import asyncio
 import json
 import logging
+import os
+import stat
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import ingest, wiki
 from .db import db
@@ -16,6 +18,7 @@ log = logging.getLogger(__name__)
 
 INTERVAL = 5 * 60
 MAX_FILE_MB = 200
+HIDDEN = (".", "~$")          # "~$": Office lock files
 pick_folder: Callable[[], str | None] | None = None   # set by the desktop app: the native folder dialog
 _locks: dict[int, asyncio.Lock] = {}
 
@@ -49,44 +52,67 @@ def delete(source_id: int) -> list[int]:
 
 # --- folders ---
 
-def scan(root: Path) -> dict[str, tuple[Path, float]]:
-    """Supported files under root by relative path, skipping hidden files and folders (e.g. .git, .DS_Store)."""
-    out = {}
-    for p in root.rglob("*"):
-        rel = p.relative_to(root)
-        if any(part.startswith((".", "~$")) for part in rel.parts) or p.suffix.lower() not in ingest.SUPPORTED:
-            continue
-        try:
-            st = p.stat()
-        except OSError:
-            continue
-        if p.is_file() and st.st_size <= MAX_FILE_MB * 2**20:
-            out[rel.as_posix()] = (p, st.st_mtime)
-    return out
+def scan(root: Path) -> tuple[dict[str, tuple[Path, float]], dict[str, str]]:
+    """Supported files under root by relative path, skipping hidden files and folders (e.g. .git, .DS_Store).
+    Also returns the files and folders that couldn't be read, with the reason."""
+    files, unreadable = {}, {}
+
+    def folder_failed(e: OSError):
+        if Path(e.filename) == root:
+            raise e
+        unreadable[Path(e.filename).relative_to(root).as_posix()] = _reason(e)
+
+    for folder, subfolders, names in os.walk(root, onerror=folder_failed):
+        subfolders[:] = [d for d in subfolders if not d.startswith(HIDDEN)]
+        for name in names:
+            p = Path(folder, name)
+            if name.startswith(HIDDEN) or p.suffix.lower() not in ingest.SUPPORTED:
+                continue
+            rel = p.relative_to(root).as_posix()
+            try:
+                st = p.stat()
+            except FileNotFoundError:   # just deleted, or a broken link
+                continue
+            except OSError as e:
+                unreadable[rel] = _reason(e)
+                continue
+            if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_FILE_MB * 2**20:
+                files[rel] = (p, st.st_mtime)
+    return files, unreadable
+
+
+def _reason(e: OSError) -> str:
+    return e.strerror or str(e)
 
 
 def sync_folder(src: dict) -> dict:
     root = Path(src["config"]["path"])
     if not root.is_dir():
         raise RuntimeError("folder not found (moved, renamed or on a disconnected drive)")
-    files = scan(root)
+    files, unreadable = scan(root)
     with db() as conn:
         known = {r["source_key"]: (r["id"], r["ext"], r["source_mtime"]) for r in conn.execute(
             "SELECT id, ext, source_key, source_mtime FROM documents WHERE source_id=?", (src["id"],))}
+    # What can't be read isn't gone: keep those documents, and everything under an unreadable folder.
+    gone = [doc_id for rel, (doc_id, _, _) in known.items() if rel not in files
+            and not any(p in unreadable for p in (rel, *(d.as_posix() for d in PurePosixPath(rel).parents)))]
     added = changed = 0
     for rel, (path, mtime) in files.items():
-        if rel not in known:
-            ingest.add(path.name, path.suffix.lower(), src=path, source_id=src["id"], source_key=rel, mtime=mtime)
-            added += 1
-        elif known[rel][2] != mtime:
-            ingest.replace(known[rel][0], known[rel][1], path, mtime)
-            changed += 1
-    gone = [doc_id for rel, (doc_id, _, _) in known.items() if rel not in files]
+        try:
+            if rel not in known:
+                ingest.add(path.name, path.suffix.lower(), src=path, source_id=src["id"], source_key=rel, mtime=mtime)
+                added += 1
+            elif known[rel][2] != mtime:
+                ingest.replace(known[rel][0], known[rel][1], path, mtime)
+                changed += 1
+        except OSError as e:   # locked, no permission, not downloaded from the cloud...: the next sync tries again
+            log.warning("sync of source %s skipped a file: %s", src["id"], e)
+            unreadable[rel] = _reason(e)
     cited = []
     if gone:
         with db() as conn:
             cited = ingest.remove(conn, gone)
-    return {"added": added, "changed": changed, "removed": len(gone), "cited": cited}
+    return {"added": added, "changed": changed, "removed": len(gone), "skipped": unreadable, "cited": cited}
 
 
 # --- scheduling ---
@@ -106,11 +132,14 @@ async def sync(source_id: int):
         except Exception as e:
             log.warning("sync of source %s failed: %s", source_id, e)
             with db() as conn:
-                conn.execute("UPDATE sources SET status='error', error=?, last_sync=datetime('now') WHERE id=?",
+                conn.execute("UPDATE sources SET status='error', error=?, skipped=0, last_sync=datetime('now') WHERE id=?",
                              (str(e)[:300], source_id))
             return
+        skipped = result["skipped"]
+        details = "\n".join(f"{rel}: {reason}" for rel, reason in list(skipped.items())[:10]) or None
         with db() as conn:
-            conn.execute("UPDATE sources SET status='idle', last_sync=datetime('now') WHERE id=?", (source_id,))
+            conn.execute("UPDATE sources SET status='idle', error=?, skipped=?, last_sync=datetime('now') WHERE id=?",
+                         (details, len(skipped), source_id))
         if result["cited"]:
             await wiki.refresh_summaries(result["cited"])
 
